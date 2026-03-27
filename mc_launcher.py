@@ -7,11 +7,13 @@ MC Netease 游戏启动器 - 脱离 MC Studio 独立拉起游戏进程
   config/game.json  - 游戏设置: 游戏模式、难度、世界类型、作弊选项等
 """
 
+import argparse
 import base64
 import json
 import os
 import subprocess
 import socket
+import sys
 import threading
 import time
 from datetime import datetime
@@ -319,9 +321,82 @@ def launch_game(config_path, logging_port, error_log_path=None):
     return process
 
 
+# ============ 命令行参数 ============
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="MC Netease 游戏启动器 - 支持命令行参数，适合 AI Agent 调用",
+    )
+    parser.add_argument(
+        "--show-projects", action="store_true",
+        help="以 JSON 格式输出所有可用项目（Addon）列表，然后退出",
+    )
+    parser.add_argument(
+        "--project",
+        help="要启动的项目名称或 ID（支持模糊匹配）。不指定则进入交互选择模式",
+    )
+    parser.add_argument(
+        "--launcher-port", type=int, default=0,
+        help="Launcher TCP 服务器端口号（默认自动分配）",
+    )
+    parser.add_argument(
+        "--logging-port", type=int, default=0,
+        help="Logging TCP 服务器端口号（默认自动分配）",
+    )
+    return parser.parse_args()
+
+
+def find_addon_by_query(addons, query):
+    """根据名称或 ID 匹配 Addon，支持精确匹配和模糊匹配。"""
+    query_lower = query.lower()
+
+    # 精确匹配 ID 或名称
+    for addon in addons:
+        if addon["id"] == query or addon["name"] == query:
+            return addon
+
+    # 模糊匹配：ID 或名称包含 query
+    matches = []
+    for addon in addons:
+        if query_lower in addon["id"].lower() or query_lower in addon["name"].lower():
+            matches.append(addon)
+
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        print(f"错误: '{query}' 匹配到多个项目:", file=sys.stderr)
+        for m in matches:
+            print(f"  - {m['name']} (ID: {m['id']})", file=sys.stderr)
+        print("请使用更精确的名称或完整 ID", file=sys.stderr)
+        sys.exit(1)
+
+    return None
+
+
 # ============ 主流程 ============
 
+def show_projects():
+    """以 JSON 格式输出所有可用项目，供 AI Agent 解析。"""
+    addons = list_addons()
+    projects = []
+    for addon in addons:
+        projects.append({
+            "id": addon["id"],
+            "name": addon["name"],
+            "behavior_packs": len(addon["behavior_packs"]),
+            "resource_packs": len(addon["resource_packs"]),
+        })
+    print(json.dumps(projects, ensure_ascii=False, indent=2))
+
+
 def main():
+    args = parse_args()
+
+    # --show-projects 模式：输出项目列表后退出
+    if args.show_projects:
+        show_projects()
+        return
+
     print("=" * 50)
     print("  MC Netease 独立启动器")
     print("=" * 50)
@@ -329,39 +404,50 @@ def main():
 
     # 检查游戏 exe
     if not os.path.exists(GAME_EXE):
-        print(f"错误: 找不到游戏文件 {GAME_EXE}")
-        return
+        print(f"错误: 找不到游戏文件 {GAME_EXE}", file=sys.stderr)
+        sys.exit(1)
 
     # 扫描 Addon
     addons = list_addons()
     if not addons:
-        print(f"错误: 在 {ADDON_DIR} 下没有找到 Addon")
-        return
+        print(f"错误: 在 {ADDON_DIR} 下没有找到 Addon", file=sys.stderr)
+        sys.exit(1)
 
-    print("可用的 Addon:")
-    for i, addon in enumerate(addons):
-        bp_count = len(addon["behavior_packs"])
-        rp_count = len(addon["resource_packs"])
-        print(f"  [{i}] {addon['name']} (ID: {addon['id'][:8]}..., BP:{bp_count} RP:{rp_count})")
-    print()
+    # 选择 Addon：命令行指定 or 交互选择
+    if args.project:
+        selected_addon = find_addon_by_query(addons, args.project)
+        if not selected_addon:
+            print(f"错误: 找不到匹配 '{args.project}' 的项目", file=sys.stderr)
+            print("可用项目:", file=sys.stderr)
+            for addon in addons:
+                print(f"  - {addon['name']} (ID: {addon['id']})", file=sys.stderr)
+            sys.exit(1)
+        print(f"已选择: {selected_addon['name']}")
+    else:
+        print("可用的 Addon:")
+        for i, addon in enumerate(addons):
+            bp_count = len(addon["behavior_packs"])
+            rp_count = len(addon["resource_packs"])
+            print(f"  [{i}] {addon['name']} (ID: {addon['id'][:8]}..., BP:{bp_count} RP:{rp_count})")
+        print()
 
-    # 选择 Addon
-    while True:
-        try:
-            choice = input(f"请选择 Addon [0-{len(addons)-1}]: ").strip()
-            idx = int(choice)
-            if 0 <= idx < len(addons):
-                break
-        except (ValueError, EOFError):
-            pass
-        print("无效选择，请重试")
+        while True:
+            try:
+                choice = input(f"请选择 Addon [0-{len(addons)-1}]: ").strip()
+                idx = int(choice)
+                if 0 <= idx < len(addons):
+                    break
+            except (ValueError, EOFError):
+                pass
+            print("无效选择，请重试")
 
-    selected_addon = addons[idx]
-    print(f"\n已选择: {selected_addon['name']}")
+        selected_addon = addons[idx]
+        print(f"\n已选择: {selected_addon['name']}")
 
-    # 分配端口
-    launcher_port = find_free_port()
-    logging_port = find_free_port()
+    # 分配端口（命令行指定 > 自动分配）
+    launcher_port = args.launcher_port if args.launcher_port else find_free_port()
+    logging_port = args.logging_port if args.logging_port else find_free_port()
+
     config_data, config_path = generate_config(selected_addon, launcher_port, logging_port)
     save_config(config_data, config_path)
     print(f"配置已生成: {config_path}")
