@@ -1,0 +1,15 @@
+{
+  "account": "daisyskye1425@163.com",
+  "player_user_id": 2147672241,
+  "player_user_name": "开发者DQcZc",
+
+  "mc_studio_root": "C:\\MCStudioDownload",
+  "game_version": "3.6.0.159311",
+  "skin_path": "C:\\MCStudioDownload\\componentcache\\support\\steve\\steve.png",
+
+  "auth_server_url": "https://g79authexpr1.nie.netease.com",
+  "web_server_url": "https://x19mclexpr.nie.netease.com",
+  "core_server_url": "https://x19exprcore.nie.netease.com:8443",
+  "dc_web": "https://x19apigatewayexpr.nie.netease.com",
+  "dc_uid": "188593"
+}

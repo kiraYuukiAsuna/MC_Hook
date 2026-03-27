@@ -1,0 +1,40 @@
+{
+  "game_type": 1,
+  "game_type_options": "0=生存, 1=创造, 2=冒险",
+
+  "difficulty": 2,
+  "difficulty_options": "0=和平, 1=简单, 2=普通, 3=困难",
+
+  "world_type": 2,
+  "world_type_options": "0=旧世界, 1=无限, 2=平坦",
+
+  "permission_level": 1,
+  "cheat": true,
+  "seed": "",
+  "start_with_map": false,
+  "bonus_items": false,
+
+  "cheat_info": {
+    "pvp": true,
+    "show_coordinates": false,
+    "always_day": false,
+    "daylight_cycle": true,
+    "fire_spreads": true,
+    "tnt_explodes": true,
+    "keep_inventory": true,
+    "mob_spawn": true,
+    "natural_regeneration": true,
+    "mob_loot": true,
+    "mob_griefing": true,
+    "tile_drops": true,
+    "entities_drop_loot": true,
+    "weather_cycle": true,
+    "command_blocks_enabled": true,
+    "random_tick_speed": 1,
+    "experimental_holiday": false,
+    "experimental_biomes": false,
+    "fancy_bubbles": false
+  },
+
+  "logging_ip": "127.0.0.1"
+}
