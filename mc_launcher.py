@@ -11,6 +11,7 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import subprocess
 import socket
 import sys
@@ -145,7 +146,7 @@ def scan_addon(addon_path):
             cfg = json.load(f)
         info["name"] = cfg.get("Name", addon_id)
 
-    for entry in os.listdir(addon_path):
+    for entry in sorted(os.listdir(addon_path)):
         entry_path = os.path.join(addon_path, entry)
         if not os.path.isdir(entry_path):
             continue
@@ -171,6 +172,112 @@ def scan_addon(addon_path):
             })
 
     return info
+
+
+def sync_world_packs_json(addon):
+    """同步 addon 根目录下的 world_*_packs.json。
+
+    官方文档要求 world_behavior_packs.json / world_resource_packs.json
+    与各自 pack_manifest.json 的 header.uuid/header.version 保持一致，
+    否则测试世界可能不会加载 addon。
+    """
+
+    def expected_entries(packs):
+        entries = []
+        for pack in packs:
+            if not pack.get("uuid"):
+                continue
+            entries.append({
+                "pack_id": pack["uuid"],
+                "type": "Addon",
+                "version": pack.get("version", [0, 0, 1]),
+            })
+        return entries
+
+    def read_json_if_exists(path):
+        if not os.path.exists(path):
+            return None
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    def sync_file(path, entries):
+        current = read_json_if_exists(path)
+
+        if not entries:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+
+        if current == entries:
+            return
+
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(entries, f, ensure_ascii=False, indent=4)
+
+    addon_path = addon["path"]
+    behavior_packs = sorted(addon.get("behavior_packs", []), key=lambda item: item["dir_name"])
+    resource_packs = sorted(addon.get("resource_packs", []), key=lambda item: item["dir_name"])
+
+    sync_file(
+        os.path.join(addon_path, "world_behavior_packs.json"),
+        expected_entries(behavior_packs),
+    )
+    sync_file(
+        os.path.join(addon_path, "world_resource_packs.json"),
+        expected_entries(resource_packs),
+    )
+
+
+def deploy_addon_packs(addon):
+    """将 Addon 的 behavior_packs 和 resource_packs 拷贝到游戏运行目录。
+    
+    这是因为 MC Netease 客户端在独立启动时，可能无法正确从 LocalComponentPathsDict 
+    加载所有资源，手动拷贝到 AppData 下的 behavior_packs/resource_packs 目录是更可靠的做法。
+    """
+    print(f"正在同步 Addon 资源到游戏 AppData 目录...")
+    
+    # 构造 com.netease 路径
+    com_netease_dir = os.path.join(os.environ["APPDATA"], "MinecraftPE_Netease", "games", "com.netease")
+    target_bp_root = os.path.join(com_netease_dir, "behavior_packs")
+    target_rp_root = os.path.join(com_netease_dir, "resource_packs")
+    
+    os.makedirs(target_bp_root, exist_ok=True)
+    os.makedirs(target_rp_root, exist_ok=True)
+    
+    # 部署 Behavior Packs
+    for bp in addon["behavior_packs"]:
+        src = os.path.join(addon["path"], bp["dir_name"])
+        dst = os.path.join(target_bp_root, bp["dir_name"])
+        print(f"  部署行为包: {bp['dir_name']}")
+        if os.path.exists(dst):
+            try:
+                shutil.rmtree(dst)
+            except Exception as e:
+                print(f"  警告: 无法清理旧的行为包 {dst}: {e}")
+        try:
+            shutil.copytree(src, dst)
+        except Exception as e:
+            print(f"  错误: 无法拷贝行为包到 {dst}: {e}")
+        
+    # 部署 Resource Packs
+    for rp in addon["resource_packs"]:
+        src = os.path.join(addon["path"], rp["dir_name"])
+        dst = os.path.join(target_rp_root, rp["dir_name"])
+        print(f"  部署资源包: {rp['dir_name']}")
+        if os.path.exists(dst):
+            try:
+                shutil.rmtree(dst)
+            except Exception as e:
+                print(f"  警告: 无法清理旧的资源包 {dst}: {e}")
+        try:
+            shutil.copytree(src, dst)
+        except Exception as e:
+            print(f"  错误: 无法拷贝资源包到 {dst}: {e}")
+    
+    print("资源同步完成。\n")
 
 
 def list_addons():
@@ -242,7 +349,7 @@ def generate_config(addon, launcher_port, logging_port):
             "allow_pe": True,
             "max_player": 0,
             "visibility_mode": 0,
-            "is_pe": True,
+            "is_pe": False,
             "tag_ids": None,
             "item_ids": [],
         },
@@ -342,6 +449,18 @@ def parse_args():
     parser.add_argument(
         "--logging-port", type=int, default=0,
         help="Logging TCP 服务器端口号（默认自动分配）",
+    )
+    parser.add_argument(
+        "--input-controller", action="store_true",
+        help="同时启动 InputController 键鼠模拟控制器",
+    )
+    parser.add_argument(
+        "--input-port", type=int, default=19200,
+        help="InputController 监听端口（默认 19200）",
+    )
+    parser.add_argument(
+        "--window-title", default="Minecraft",
+        help="游戏窗口标题关键词（默认 'Minecraft'）",
     )
     return parser.parse_args()
 
@@ -448,6 +567,9 @@ def main():
     launcher_port = args.launcher_port if args.launcher_port else find_free_port()
     logging_port = args.logging_port if args.logging_port else find_free_port()
 
+    sync_world_packs_json(selected_addon)
+    deploy_addon_packs(selected_addon)
+
     config_data, config_path = generate_config(selected_addon, launcher_port, logging_port)
     save_config(config_data, config_path)
     print(f"配置已生成: {config_path}")
@@ -479,6 +601,22 @@ def main():
     )
     logging_server.start()
 
+    # 可选：启动 InputController
+    input_controller_proc = None
+    if args.input_controller:
+        input_controller_script = os.path.join(PROJECT_DIR, "input_controller.py")
+        if os.path.exists(input_controller_script):
+            input_cmd = [
+                sys.executable, input_controller_script,
+                "--host", "127.0.0.1",
+                "--port", str(args.input_port),
+                "--window-title", args.window_title,
+            ]
+            input_controller_proc = subprocess.Popen(input_cmd)
+            print(f"InputController 已启动, PID: {input_controller_proc.pid}, 端口: {args.input_port}")
+        else:
+            print(f"警告: 找不到 {input_controller_script}, 跳过 InputController")
+
     # 启动游戏
     process = launch_game(config_path, logging_port, error_log_path)
     print(f"游戏进程已启动, PID: {process.pid}")
@@ -493,6 +631,10 @@ def main():
     finally:
         launcher_server.stop()
         logging_server.stop()
+        if input_controller_proc:
+            input_controller_proc.terminate()
+            input_controller_proc.wait(timeout=5)
+            print("InputController 已停止")
 
     print(f"\n日志文件:")
     print(f"  Launcher: {launcher_server.log_path}")
